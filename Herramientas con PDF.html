@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Mini I Love PDF</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.min.js"></script>
+<script>pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.worker.min.js';</script>
+<script src="https://cdn.jsdelivr.net/npm/pdf-lib/dist/pdf-lib.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"></script>
+<style>
+body{font-family:Arial;background:#f5f5f5;margin:0;padding:20px;}
+h1{text-align:center;}
+.tabs{display:flex;justify-content:center;margin-bottom:20px;gap:10px;}
+.tabs button{padding:10px 20px;border:none;border-radius:5px;cursor:pointer;}
+.tabs button.active{background:#4f46e5;color:white;}
+.section{display:none;background:white;padding:20px;border-radius:10px;box-shadow:0 2px 5px rgba(0,0,0,0.1);}
+.section.active{display:block;}
+.left{width:65%;background:#fff;padding:12px;border-radius:8px;overflow:auto;height:520px;display:inline-block;vertical-align:top;}
+.right{width:33%;background:#fff;padding:12px;border-radius:8px;display:inline-block;vertical-align:top;margin-left:2%;}
+.pageWrapper{display:flex;flex-direction:column;align-items:center;margin-bottom:6px;}
+.pageNum{font-size:12px;color:#444;margin-top:2px;}
+canvas{border:1px solid #ddd;border-radius:4px;}
+.gap{width:20px;height:80px;cursor:pointer;position:relative;margin-bottom:6px;}
+.gap::after{content:'';width:2px;height:60px;background:#e2e8f0;display:block;margin:auto;transition:background .15s,height .15s;}
+.gap.active::after{background:#e11d48;height:80px;box-shadow:0 0 6px rgba(225,29,72,0.15);}
+input[type=text]{padding:6px;width:100%;border-radius:6px;border:1px solid #ddd;margin-bottom:6px;}
+button{padding:6px 10px;border-radius:6px;border:none;background:#2563eb;color:white;cursor:pointer;margin-bottom:6px;}
+button.ghost{background:#e5e7eb;color:#111;}
+#previewList{font-size:14px;margin-top:8px;}
+#status{margin-top:10px;font-size:14px;color:#064e3b;}
+ul{font-size:14px;}
+.dropzone{border:2px dashed #ccc;padding:20px;text-align:center;cursor:pointer;margin-bottom:15px;}
+</style>
+</head>
+<body>
+<h1>Mini Herramienta PDF</h1>
+<div class="tabs">
+  <button onclick="showTab('merge')" id="btn-merge" class="active">Unir</button>
+  <button onclick="showTab('splitVisual')" id="btn-splitVisual">Dividir</button>
+  <button onclick="showTab('jpg2pdf')" id="btn-jpg2pdf">JPG → PDF</button>
+  <button onclick="showTab('sign')" id="btn-sign">Firmar</button>
+</div>
+
+<!-- UNIR PDFs -->
+<div id="merge" class="section active">
+  <div class="dropzone" onclick="fileInputMerge.click()">Haz click o arrastra PDFs aquí</div>
+  <input type="file" id="fileInputMerge" multiple accept="application/pdf" style="display:none">
+  <ul id="mergeList"></ul>
+  <button onclick="mergePDFs()">Unir PDFs</button>
+</div>
+
+<!-- DIVIDIR VISUAL -->
+<div id="splitVisual" class="section">
+  <div class="left">
+    <div class="dropzone" onclick="fileInputSplitVisual.click()">Sube un PDF para dividir</div>
+    <input type="file" id="fileInputSplitVisual" accept="application/pdf" style="display:none">
+    <div id="thumbs"></div>
+  </div>
+  <div class="right">
+    <label>Prefijo de salida</label>
+    <input type="text" id="prefixInput" placeholder="ej: informe">
+    <label>Rangos manuales (ej: 1,2-4,5-6)</label>
+    <input type="text" id="rangeInput" placeholder="Introduce rangos">
+    <button id="applyRangesBtn" class="ghost">Aplicar rangos</button>
+    <button id="clearSplitsBtn" class="ghost">Borrar cortes</button>
+    <button id="generateBtn" disabled>Generar PDFs</button>
+    <h3>Previsualización</h3>
+    <div id="previewList">No hay cortes aún.</div>
+    <div id="status"></div>
+  </div>
+</div>
+
+<!-- JPG TO PDF -->
+<div id="jpg2pdf" class="section">
+  <div class="dropzone" onclick="fileInputImg.click()">Sube JPG/PNG</div>
+  <input type="file" id="fileInputImg" multiple accept="image/*" style="display:none">
+  <ul id="imgList"></ul>
+  <button onclick="jpgToPDF()">Crear PDF desde Imágenes</button>
+</div>
+
+<!-- FIRMA -->
+<div id="sign" class="section">
+  <div class="dropzone" onclick="fileInputSign.click()">Sube un PDF para firmar</div>
+  <input type="file" id="fileInputSign" accept="application/pdf" style="display:none">
+  <ul id="signList"></ul>
+  <p>Dibuja tu firma abajo:</p>
+  <canvas id="signaturePad" width="500" height="200"></canvas><br>
+  <button onclick="clearSignature()">Borrar Firma</button>
+  <button onclick="signPDF()">Firmar PDF</button>
+</div>
+
+<p id="statusGlobal"></p>
+
+<script>
+const { PDFDocument } = PDFLib;
+const fileInputMerge=document.getElementById('fileInputMerge');
+const fileInputSplitVisual=document.getElementById('fileInputSplitVisual');
+const fileInputImg=document.getElementById('fileInputImg');
+const fileInputSign=document.getElementById('fileInputSign');
+const statusGlobal=document.getElementById('statusGlobal');
+
+// Tabs
+function showTab(id){
+  document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  document.getElementById('btn-'+id).classList.add('active');
+  statusGlobal.textContent="";
+}
+
+// ==================== UNIR PDFs ======================
+let mergeFiles = [];
+fileInputMerge.addEventListener('change', e=>{
+  mergeFiles = Array.from(e.target.files);
+  document.getElementById('mergeList').innerHTML = mergeFiles.map(f=>`<li>${f.name}</li>`).join('');
+});
+
+async function mergePDFs(){
+  if(mergeFiles.length<2) return statusGlobal.textContent="Sube al menos 2 PDFs";
+  const mergedPdf = await PDFDocument.create();
+  for(let file of mergeFiles){
+    const bytes = await readFileAsync(file);
+    const pdf = await PDFDocument.load(bytes);
+    const copied = await mergedPdf.copyPages(pdf, pdf.getPageIndices());
+    copied.forEach(p=>mergedPdf.addPage(p));
+  }
+  const out = await mergedPdf.save();
+  saveAs(new Blob([out]),"merged.pdf");
+  statusGlobal.textContent="PDFs unidos y descargados";
+}
+
+// ==================== DIVISIÓN VISUAL ======================
+let originalBytes=null,pdfDoc=null,totalPages=0;
+const splitSet=new Set();
+const thumbsEl=document.getElementById('thumbs');
+const previewList=document.getElementById('previewList');
+const status=document.getElementById('status');
+const generateBtn=document.getElementById('generateBtn');
+const prefixInput=document.getElementById('prefixInput');
+const rangeInput=document.getElementById('rangeInput');
+const applyRangesBtn=document.getElementById('applyRangesBtn');
+
+fileInputSplitVisual.addEventListener('change',async e=>{
+  const f=e.target.files[0];
+  if(f) await loadAndRenderPDF(f);
+});
+
+document.getElementById('clearSplitsBtn').addEventListener('click',()=>{
+  splitSet.clear();
+  document.querySelectorAll('.gap').forEach(g=>g.classList.remove('active'));
+  updatePreview();
+});
+
+prefixInput.addEventListener('input',()=>updatePreview());
+
+applyRangesBtn.addEventListener('click',()=>{
+  splitSet.clear();
+  document.querySelectorAll('.gap').forEach(g=>g.classList.remove('active'));
+  const input=rangeInput.value.trim();
+  if(!input) return updatePreview();
+  const parts=input.split(',').map(r=>r.trim());
+  for(let p of parts){
+    let start,end;
+    if(p.includes('-')) [start,end]=p.split('-').map(Number);
+    else start=end=Number(p);
+    if(!isNaN(end)&&end<totalPages) splitSet.add(end);
+  }
+  document.querySelectorAll('.gap').forEach(g=>{
+    const idx=parseInt(g.dataset.after,10);
+    if(splitSet.has(idx)) g.classList.add('active'); else g.classList.remove('active');
+  });
+  updatePreview();
+});
+
+function readFileAsUint8Array(file){return new Promise((res,rej)=>{
+  const reader=new FileReader();
+  reader.onload=()=>res(new Uint8Array(reader.result));
+  reader.onerror=rej;
+  reader.readAsArrayBuffer(file);
+});}
+
+async function loadAndRenderPDF(file){
+  status.textContent="Cargando PDF...";
+  originalBytes=await readFileAsUint8Array(file);
+  pdfDoc=await pdfjsLib.getDocument({data:originalBytes}).promise;
+  totalPages=pdfDoc.numPages;
+  thumbsEl.innerHTML="";
+  splitSet.clear();
+
+  for(let i=1;i<=totalPages;i++){
+    const page=await pdfDoc.getPage(i);
+    const viewport=page.getViewport({scale:0.5});
+    const canvas=document.createElement('canvas');
+    canvas.width=viewport.width;
+    canvas.height=viewport.height;
+    await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+    const wrapper=document.createElement('div');
+    wrapper.className='pageWrapper';
+    wrapper.appendChild(canvas);
+    const num=document.createElement('div');
+    num.className='pageNum';
+    num.textContent=`Página ${i}`;
+    wrapper.appendChild(num);
+    thumbsEl.appendChild(wrapper);
+
+    if(i<totalPages){
+      const gap=document.createElement('div');
+      gap.className='gap';
+      gap.dataset.after=i;
+      gap.addEventListener('click',()=>{
+        const idx=parseInt(gap.dataset.after,10);
+        if(splitSet.has(idx)) splitSet.delete(idx); else splitSet.add(idx);
+        gap.classList.toggle('active');
+        updatePreview();
+      });
+      thumbsEl.appendChild(gap);
+    }
+  }
+  status.textContent=`PDF cargado (${totalPages} páginas)`;
+  updatePreview();
+}
+
+function computeRanges(){
+  const splits=Array.from(splitSet).sort((a,b)=>a-b);
+  const ranges=[];
+  let start=1;
+  for(let s of splits){ranges.push({start,end:s}); start=s+1;}
+  ranges.push({start,end:totalPages});
+  return ranges;
+}
+
+function updatePreview(){
+  if(!totalPages) return;
+  const ranges=computeRanges();
+  previewList.innerHTML=ranges.map((r,i)=>{
+    return `<div>Archivo ${i+1}: <b>${(prefixInput.value||'pages')}-${r.start}-${r.end}.pdf</b> (${r.end-r.start+1} pág.)</div>`;
+  }).join('');
+  generateBtn.disabled=ranges.length===0;
+}
+
+generateBtn.addEventListener('click',async ()=>{
+  if(!originalBytes) return;
+  const ranges=computeRanges();
+  status.textContent="Generando PDFs...";
+  const srcPdf=await PDFDocument.load(originalBytes);
+  for(let {start,end} of ranges){
+    const newDoc=await PDFDocument.create();
+    const copied=await newDoc.copyPages(srcPdf,Array.from({length:end-start+1},(_,i)=>i+start-1));
+    copied.forEach(p=>newDoc.addPage(p));
+    const out=await newDoc.save();
+    const prefix=prefixInput.value||'pages';
+    saveAs(new Blob([out]),`${prefix}-${start}-${end}.pdf`);
+  }
+  status.textContent="Archivos generados 🎉";
+});
+
+// ==================== JPG → PDF ======================
+let imgFiles = [];
+fileInputImg.addEventListener('change', e => {
+  imgFiles = Array.from(e.target.files);
+  document.getElementById('imgList').innerHTML = imgFiles.map(f => `<li>${f.name}</li>`).join('');
+});
+
+async function jpgToPDF() {
+  if (imgFiles.length === 0) return statusGlobal.textContent = "Sube imágenes primero";
+  const pdfDoc = await PDFDocument.create();
+  for (let file of imgFiles) {
+    const bytes = await readFileAsync(file);
+    let img;
+    if (file.type==="image/png") img = await pdfDoc.embedPng(bytes);
+    else img = await pdfDoc.embedJpg(bytes);
+    const page = pdfDoc.addPage([img.width,img.height]);
+    page.drawImage(img,{x:0,y:0,width:img.width,height:img.height});
+  }
+  const out = await pdfDoc.save();
+  saveAs(new Blob([out]), "images.pdf");
+  statusGlobal.textContent = "PDF creado desde imágenes";
+}
+
+// ==================== FIRMA ======================
+let signFile = null;
+fileInputSign.addEventListener('change', e => {
+  signFile = e.target.files[0];
+  document.getElementById('signList').innerHTML = signFile ? `<li>${signFile.name}</li>` : '';
+});
+
+const canvas=document.getElementById('signaturePad');
+const signaturePad=new SignaturePad(canvas);
+
+function clearSignature(){signaturePad.clear();}
+
+async function signPDF(){
+  if(!signFile) return statusGlobal.textContent="Sube un PDF primero";
+  if(signaturePad.isEmpty()) return statusGlobal.textContent="Dibuja tu firma";
+  const bytes=await readFileAsync(signFile);
+  const pdfDoc=await PDFDocument.load(bytes);
+  const pngBytes=await fetch(signaturePad.toDataURL()).then(res=>res.arrayBuffer());
+  const pngImg=await pdfDoc.embedPng(pngBytes);
+  const page=pdfDoc.getPages()[0];
+  page.drawImage(pngImg,{x:50,y:50,width:200,height:100});
+  const out=await pdfDoc.save();
+  saveAs(new Blob([out]),"signed.pdf");
+  statusGlobal.textContent="PDF firmado y descargado";
+}
+
+// Helper
+function readFileAsync(file){
+  return new Promise((res,rej)=>{
+    const reader=new FileReader();
+    reader.onload=()=>res(reader.result);
+    reader.onerror=rej;
+    reader.readAsArrayBuffer(file);
+  });
+}
+</script>
+</body>
+</html>
